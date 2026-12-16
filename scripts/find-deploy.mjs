@@ -11,12 +11,20 @@ if (!args.rpc || !args.address) {
   process.exit(1);
 }
 const rpc = async (method, params) => {
-  const j = await (await fetch(args.rpc, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  })).json();
-  if (j.error) throw new Error(j.error.message);
-  return j.result;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const j = await (await fetch(args.rpc, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(15000), // a stalled public RPC must not hang the search
+      })).json();
+      if (j.error) throw new Error(j.error.message);
+      return j.result;
+    } catch (e) {
+      if (attempt === 4) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
 };
 const head = Number(await rpc('eth_blockNumber', []));
 let lo = 0, hi = head;

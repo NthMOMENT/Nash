@@ -6,6 +6,7 @@
 //
 // Usage:
 //   node scripts/reconcile.mjs --rpc <url> --token <0x..> [--from <block>] [--to <block>] [--chunk <blocks>]
+//                              [--concurrency <windows in parallel, default 4>] [--timeout <ms per request, default 10000>]
 // Notes:
 //   --from should be at or before the token's deployment block (the first mint).
 //   --to defaults to the latest block minus 5. Both sides are read at this same block.
@@ -21,6 +22,8 @@ if (!args.rpc || !args.token) {
 const RPC = args.rpc;
 const TOKEN = args.token.toLowerCase();
 const CHUNK = Number(args.chunk || 10000);
+const CONCURRENCY = Number(args.concurrency || 4);
+const TIMEOUT_MS = Number(args.timeout || 10000);
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ZERO = '0x' + '0'.repeat(64);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,6 +37,7 @@ async function rpc(method, params) {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+        signal: AbortSignal.timeout(TIMEOUT_MS), // a stalled public RPC must not hang the run
       });
       const j = await res.json();
       if (j.error) throw new Error(j.error.message);
@@ -80,12 +84,20 @@ try {
 const supply = BigInt(await call('0x18160ddd', TO));
 
 let minted = 0n, burned = 0n, nMint = 0, nBurn = 0;
-for (let a = FROM; a <= TO; a += CHUNK) {
-  const b = Math.min(TO, a + CHUNK - 1);
-  for (const l of await logs(a, b, [TRANSFER, ZERO])) { minted += BigInt(l.data); nMint++; }
-  for (const l of await logs(a, b, [TRANSFER, null, ZERO])) { burned += BigInt(l.data); nBurn++; }
-  process.stderr.write(`\rscanned to block ${b} / ${TO}`);
+const windows = [];
+for (let a = FROM; a <= TO; a += CHUNK) windows.push([a, Math.min(TO, a + CHUNK - 1)]);
+let next = 0, done = 0;
+// A few windows in parallel, so one slow response doesn't stall the whole scan. Sums don't depend on order.
+async function worker() {
+  while (next < windows.length) {
+    const [a, b] = windows[next++];
+    const [m, x] = await Promise.all([logs(a, b, [TRANSFER, ZERO]), logs(a, b, [TRANSFER, null, ZERO])]);
+    for (const l of m) { minted += BigInt(l.data); nMint++; }
+    for (const l of x) { burned += BigInt(l.data); nBurn++; }
+    process.stderr.write(`\rscanned ${++done} / ${windows.length} windows`);
+  }
 }
+await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 process.stderr.write('\n');
 
 const fmt = (x) => {
