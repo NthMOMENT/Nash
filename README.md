@@ -76,13 +76,15 @@ Requirements: Node.js 18+. No API keys, no dependencies.
 ```bash
 # Supply parity for one token on one chain (example: Centrifuge JAAA on Ethereum)
 node scripts/reconcile.mjs \
-  --rpc https://gateway.tenderly.co/public/mainnet \
+  --rpc https://rpc.mevblocker.io \
   --token 0x5a0f93d040de44e78f251b03c43be9cf317dcf64 \
-  --from 22297839 --chunk 500000
+  --from 22297839 --chunk 10000
 ```
 
 Output: mints, burns, `mints − burns`, `totalSupply()` at the same block, and `MATCH` / `DIFF`.
-Example run on 13 Dec 2026 (block 26,619,430): 207 mints − 108 burns = 305,649,633.520073 = `totalSupply()` → **MATCH**, in ~12 seconds.
+Example run on 15 Dec 2026 (block 26,636,181): 208 mints − 108 burns = 307,724,520.569456 = `totalSupply()` → **MATCH**.
+On a free public RPC this takes ~5-10 minutes (10,000-block windows); with your own keyed RPC and a larger `--chunk`, seconds.
+Options: `--concurrency` (parallel windows, default 4) and `--timeout` (ms per request, default 10000).
 
 - `--from` must be at or before the token's deployment block. `scripts/find-deploy.mjs` finds it (it needs an RPC
   that serves historical state).
